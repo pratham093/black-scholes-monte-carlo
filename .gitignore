@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+*.pyo
+*.so
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
+.vscode/
+.idea/
+
+# C++ build artifacts
+cpp/build/
+cpp/*.o
+cpp/bin/
+cpp/main
+cpp/main_cpp
+
+# Plots are kept (used in README), but cache files are not
+plots/*.cache
