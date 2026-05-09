@@ -1,14 +1,14 @@
-# Options Pricer
+# black-scholes-monte-carlo
 
-**Black-Scholes, Monte Carlo & Greeks — implemented in Python and C++.**
+**European option pricing in Python and C++ — Black-Scholes closed form, Monte Carlo, and the Greeks.**
 
 A clean, tested implementation of European option pricing using the
 Black-Scholes-Merton (BSM) closed-form solution and Monte Carlo simulation.
-Includes all five Greeks, implied volatility solver, payoff and Greeks
+Includes all five Greeks, an implied-volatility solver, payoff and Greeks
 visualisations, a 3D price surface, and a Python ↔ C++ benchmark.
 
 ```
-options-pricer/
+black-scholes-monte-carlo/
 ├── python/                 # Python implementation (numpy + scipy)
 │   ├── black_scholes.py    # BSM pricing, Greeks, implied vol
 │   ├── monte_carlo.py      # MC pricing with antithetic variates
@@ -49,7 +49,7 @@ pytest tests/ -v
 
 ```bash
 cd cpp
-make           # builds bin/options_pricer with -O3
+make           # builds bin/bs_mc with -O3
 make run       # runs the demo
 ```
 
@@ -132,7 +132,7 @@ Analytical vs Monte Carlo  (call, ATM, T=1y)
 The √N convergence of the standard error is visible: a 1000× increase in
 sample count gives a ~32× reduction in standard error.
 
-### C++ demo (`cpp/bin/options_pricer`)
+### C++ demo (`cpp/bin/bs_mc`)
 
 Identical price/Greek output to the Python version (matches to 6+ decimals)
 and runs the same MC convergence study at up to 10M paths. The textbook

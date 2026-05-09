@@ -2,7 +2,7 @@ CXX      ?= c++
 CXXFLAGS ?= -std=c++17 -O3 -Wall -Wextra -Wpedantic
 
 BIN_DIR := bin
-TARGET  := $(BIN_DIR)/options_pricer
+TARGET  := $(BIN_DIR)/bs_mc
 SRC     := main.cpp
 HEADERS := black_scholes.hpp monte_carlo.hpp
 
