@@ -1,19 +1,24 @@
 # black-scholes-monte-carlo
 
-**European option pricing in Python and C++ — Black-Scholes closed form, Monte Carlo, and the Greeks.**
+**European option pricing in Python and C++ — Black-Scholes, Monte Carlo, the Greeks, and Heston stochastic volatility with calibration.**
 
-A clean, tested implementation of European option pricing using the
-Black-Scholes-Merton (BSM) closed-form solution and Monte Carlo simulation.
-Includes all five Greeks, an implied-volatility solver, payoff and Greeks
-visualisations, a 3D price surface, and a Python ↔ C++ benchmark.
+A clean, tested implementation of European option pricing under both
+Black-Scholes-Merton (BSM) and the **Heston (1993) stochastic-volatility model**.
+Includes all five Greeks, an implied-volatility solver, semi-analytic Heston
+pricing via the characteristic function, Heston Monte Carlo with a
+Black-Scholes control variate, **least-squares calibration to a market vol
+smile**, payoff and Greeks visualisations, a 3D price surface, and a Python ↔
+C++ benchmark.
 
 ```
 black-scholes-monte-carlo/
-├── python/                 # Python implementation (numpy + scipy)
-│   ├── black_scholes.py    # BSM pricing, Greeks, implied vol
-│   ├── monte_carlo.py      # MC pricing with antithetic variates
-│   ├── visualizations.py   # all plots → plots/*.png
-│   └── main.py             # end-to-end demo
+├── python/                  # Python implementation (numpy + scipy)
+│   ├── black_scholes.py     # BSM pricing, Greeks, implied vol
+│   ├── monte_carlo.py       # MC pricing with antithetic variates
+│   ├── heston.py            # Heston char. function, semi-analytic + MC pricing
+│   ├── heston_calibration.py# least-squares calibration to a market smile
+│   ├── visualizations.py    # all plots → plots/*.png
+│   └── main.py              # end-to-end demo
 ├── cpp/                    # C++17 implementation, header-only
 │   ├── black_scholes.hpp   # pricing + Greeks
 │   ├── monte_carlo.hpp     # MC pricing
@@ -99,6 +104,43 @@ per simulation cost. Both implementations report price, standard error, and a
 Newton-Raphson on `price(σ) − market_price` using analytical vega, with a
 bisection fallback for robustness when Newton stalls (e.g. far OTM).
 
+### Heston stochastic volatility
+The Heston (1993) model lets variance itself follow a mean-reverting CIR process,
+producing the implied-vol smile/skew that flat-vol BSM cannot:
+
+```
+dS_t = (r − q) S_t dt + √v_t · S_t · dW_t^S
+dv_t = κ (θ − v_t) dt + σ_v · √v_t · dW_t^v
+d⟨W^S, W^v⟩_t = ρ dt
+```
+
+| Parameter | Meaning |
+|---|---|
+| `κ` (kappa) | speed of variance mean reversion |
+| `θ` (theta) | long-run variance |
+| `σ_v` (sigma_v) | vol of vol |
+| `ρ` (rho) | correlation between spot and vol shocks (negative → equity skew) |
+| `v_0` | initial variance |
+
+**Pricing.** Two routes implemented, cross-checked against each other:
+
+1. **Semi-analytic via the characteristic function** — Albrecher *et al.* (2007)
+   "little trap" form to avoid branch-cut discontinuities, integrated with a
+   Carr-Madan damped-call transform. Single `scipy.integrate.quad` per
+   strike — fast enough for calibration loops.
+2. **Monte Carlo via full-truncation Euler** — Lord, Koekkoek & van Dijk (2010)
+   scheme to handle the variance process going negative under discretisation,
+   plus antithetic variates and a **Black-Scholes control variate** that
+   reuses the spot Brownian to give ~40% SE reduction at typical equity
+   parameters and >1000× reduction in the BSM limit.
+
+**Calibration.** `heston_calibration.calibrate_heston` fits
+(`κ, θ, σ_v, ρ, v_0`) to a market smile by **vega-weighted least squares**
+on call prices. The optimiser runs in unconstrained transformed space
+(`log` for positive params, `tanh` for `ρ ∈ (−1, 1)`) so the iterates stay
+interior. On synthetic data it recovers the true parameters to machine
+precision; on noisy quotes it fits within ~30 bps RMSE in IV space.
+
 ---
 
 ## Sample output
@@ -182,12 +224,30 @@ the implied vol is recovered from those prices via Newton-Raphson. The
 recovered curve overlays the input exactly, demonstrating that the IV solver
 is correct.
 
+### Heston smile vs BSM flat vol
+![heston_smile](plots/heston_smile.png)
+
+Calls priced under Heston (κ=2, θ=0.04, σ_v=0.5, ρ=−0.7, v₀=0.04) at strikes
+70–130, then BSM-implied vol backed out from each price. The result is a
+clean negative-skew smile that BSM, by construction, cannot produce — its
+implied vol is flat at √v₀ regardless of strike.
+
+### Heston calibration to a noisy synthetic market
+![heston_calibration](plots/heston_calibration.png)
+
+End-to-end calibration: a "market" is built by perturbing a true Heston smile
+with ~50 bps of noise in IV space, then `calibrate_heston` is run starting
+from a deliberately biased initial guess. The fitted curve hugs the noisy
+quotes within ~30 bps RMSE — the same workflow used on real desks to mark
+exotic books to a vanilla smile.
+
 ---
 
 ## Verification
 
-`tests/test_black_scholes.py` runs ten checks:
+`tests/` runs sixteen checks across BSM and Heston:
 
+**BSM (`tests/test_black_scholes.py`)**
 1. ATM call price matches Hull textbook value (10.4506) to 1e-3
 2. ATM put price matches Hull textbook value (5.5735) to 1e-3
 3. Put-call parity holds to 1e-9
@@ -198,6 +258,15 @@ is correct.
 8. Monte Carlo estimate is within 3 standard errors of analytical price (and the analytical value falls inside the 95% CI)
 9. Implied vol round-trip recovers the input vol to 1e-6
 10. T=0 option is worth its intrinsic value `max(S−K, 0)` / `max(K−S, 0)`
+
+**Heston (`tests/test_heston.py`)**
+
+11. Heston with `σ_v → 0` and `v_0 = σ²` reduces to BSM
+12. Put-call parity holds under Heston
+13. Negative `ρ` produces a negative-skew smile (low strikes → higher IV)
+14. Heston MC estimate falls within 3 SE of the semi-analytic price
+15. Black-Scholes control variate strictly reduces MC standard error
+16. Calibration round-trip on synthetic data recovers true parameters
 
 Run with `pytest tests/ -v`.
 
@@ -226,7 +295,8 @@ quant fundamentals — analytical pricing, the Greeks, MC simulation, and the
 relationship between them.
 
 **Isn't:** a production pricing system. A real one would add American/exotic
-payoffs, calibrated stochastic-vol models (Heston, SABR, local vol), discrete
+payoffs, joint calibration across the full term structure (here we calibrate
+a single expiry), local-vol and SABR models alongside Heston, discrete
 dividend handling, exchange calendars, robust PDE solvers, and proper market
 data infrastructure.
 
@@ -238,3 +308,7 @@ data infrastructure.
 - Black & Scholes (1973), *The Pricing of Options and Corporate Liabilities*.
 - Merton (1973), *Theory of Rational Option Pricing* (continuous-dividend extension).
 - Glasserman, P. *Monte Carlo Methods in Financial Engineering* (variance reduction).
+- Heston, S. (1993), *A Closed-Form Solution for Options with Stochastic Volatility*.
+- Albrecher, Mayer, Schoutens & Tistaert (2007), *The Little Heston Trap* (numerically stable characteristic-function form).
+- Carr, P. & Madan, D. (1999), *Option Valuation Using the Fast Fourier Transform* (damped-call pricing transform).
+- Lord, Koekkoek & van Dijk (2010), *A Comparison of Biased Simulation Schemes for Stochastic Volatility Models* (full-truncation Euler).
